@@ -1,6 +1,6 @@
-import html
 import calendar
 from datetime import datetime, timezone
+import html
 import json
 import os
 import time
@@ -12,7 +12,7 @@ import requests
 
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-CHANNEL_ID = os.getenv("CHANNEL_ID", "@cyberrr_news")
+CHANNEL_ID = os.getenv("CHANNEL_ID", "@cyberrr_news").strip()
 
 RSS_FEEDS = {
     "#Игры": "https://rss.stopgame.ru/rss_news.xml",
@@ -26,20 +26,18 @@ FILTERED_FEEDS = {
             "https://rss.stopgame.ru/rss_news.xml",
             "https://www.goha.ru/rss/:Киберспорт",
         ],
-        "keywords": ("fortnite", "фортнайт"),
     },
     "#CS2": {
         "urls": [
             "https://rss.stopgame.ru/rss_news.xml",
             "https://www.goha.ru/rss/:Киберспорт",
         ],
-        "keywords": ("cs2", "counter-strike", "кс2", "кс 2"),
     },
 }
 
 SEEN_FILE = "seen_news.json"
 TEMP_DIR = "temp_images"
-MAX_POSTS_PER_FEED = 3
+MAX_POSTS_PER_FEED = 10
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
@@ -315,6 +313,7 @@ def publish_news(default_tag: str, title: str, body: str, image_urls: list[str],
     finally:
         cleanup_files(downloaded_paths)
 
+
 def is_recent_entry(entry: dict, max_age_hours: int = MAX_AGE_HOURS) -> bool:
     parsed_time = entry.get("published_parsed") or entry.get("updated_parsed")
     if not parsed_time:
@@ -324,6 +323,7 @@ def is_recent_entry(entry: dict, max_age_hours: int = MAX_AGE_HOURS) -> bool:
     now_ts = datetime.now(timezone.utc).timestamp()
     age_hours = (now_ts - entry_ts) / 3600
     return age_hours <= max_age_hours
+
 
 def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set: set[str]) -> bool:
     link = entry.get("link", "").strip()
@@ -335,6 +335,7 @@ def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set:
         return False
     if not is_recent_entry(entry):
         return False
+
     body, image_urls = extract_article_content(link)
     ok, photos_sent = publish_news(default_tag, title, body, image_urls, link)
 
@@ -349,6 +350,9 @@ def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set:
 
 
 def run_once() -> None:
+    if not BOT_TOKEN:
+        raise RuntimeError("Не задан BOT_TOKEN в переменных окружения.")
+
     seen_list = load_seen()
     seen_set = set(seen_list)
     print("Запуск проверки новостей CyberNews...")
@@ -360,35 +364,35 @@ def run_once() -> None:
             feed = feedparser.parse(resp.text)
             print(f"[{default_tag}]: записей={len(feed.entries)}")
 
-            for entry in reversed(feed.entries[:MAX_POSTS_PER_FEED]):
-                process_entry(default_tag, entry, seen_list, seen_set)
+            published_count = 0
+            for entry in reversed(feed.entries):
+                if published_count >= MAX_POSTS_PER_FEED:
+                    break
+                if process_entry(default_tag, entry, seen_list, seen_set):
+                    published_count += 1
         except Exception as err:
             print(f"Ошибка при обработке ленты {rss_url}: {err}")
 
     for tag, cfg in FILTERED_FEEDS.items():
-        keywords = cfg["keywords"]
-        matched_count = 0
+        published_count = 0
 
         for rss_url in cfg["urls"]:
-            if matched_count >= MAX_POSTS_PER_FEED:
+            if published_count >= MAX_POSTS_PER_FEED:
                 break
             try:
                 resp = requests.get(rss_url, headers=HEADERS, timeout=15)
                 resp.raise_for_status()
                 feed = feedparser.parse(resp.text)
 
-                for entry in reversed(feed.entries[:30]):
-                    if matched_count >= MAX_POSTS_PER_FEED:
+                for entry in reversed(feed.entries):
+                    if published_count >= MAX_POSTS_PER_FEED:
                         break
-                    title = entry.get("title", "").strip()
-                    summary = entry.get("summary", "").strip()
-                    if any(kw in f"{title} {summary}".lower() for kw in keywords):
-                        if process_entry(tag, entry, seen_list, seen_set):
-                            matched_count += 1
+                    if process_entry(tag, entry, seen_list, seen_set):
+                        published_count += 1
             except Exception as err:
                 print(f"Ошибка при обработке ленты {tag} ({rss_url}): {err}")
 
-        print(f"[{tag}]: новых постов = {matched_count}")
+        print(f"[{tag}]: новых постов = {published_count}")
 
     print("Проверка завершена.")
 
