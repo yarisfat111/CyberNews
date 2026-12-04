@@ -34,12 +34,10 @@ RSS_FEEDS = {
 
 SEEN_FILE = "seen_news.json"
 SEEN_IMAGES_FILE = "seen_images.json"
-POST_STATE_FILE = "last_post_state.json"
 TEMP_DIR = "temp_images"
 
-MIN_POST_INTERVAL_MINUTES = 5
-MIN_POST_INTERVAL_SECONDS = MIN_POST_INTERVAL_MINUTES * 60
-MAX_POSTS_PER_RUN = 1        # строго 1 пост за один запуск, чтобы не было шквала
+CHECK_INTERVAL_MINUTES = 5   # интервал для режима --loop (для Actions ставь */5 * * * * в .yml)
+POST_DELAY_SECONDS = 10      # плавная пауза между постами, если за один раз вышло несколько новостей
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
@@ -109,35 +107,6 @@ def save_seen_images(seen_images_list: list[str]) -> None:
     trimmed = seen_images_list[-MAX_SEEN_IMAGES:]
     with open(SEEN_IMAGES_FILE, "w", encoding="utf-8") as file:
         json.dump(trimmed, file, ensure_ascii=False, indent=2)
-
-
-def load_last_post_timestamp() -> float:
-    if not os.path.exists(POST_STATE_FILE):
-        return 0.0
-    try:
-        with open(POST_STATE_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-            if isinstance(data, dict):
-                return float(data.get("last_post_ts", 0.0))
-    except Exception:
-        pass
-    return 0.0
-
-
-def save_last_post_timestamp(ts: float) -> None:
-    with open(POST_STATE_FILE, "w", encoding="utf-8") as file:
-        json.dump({"last_post_ts": ts}, file, ensure_ascii=False, indent=2)
-
-
-def can_publish_now(min_interval_seconds: int = MIN_POST_INTERVAL_SECONDS) -> tuple[bool, int]:
-    last_ts = load_last_post_timestamp()
-    if last_ts <= 0:
-        return True, 0
-    elapsed = time.time() - last_ts
-    remaining = int(min_interval_seconds - elapsed)
-    if remaining > 0:
-        return False, remaining
-    return True, 0
 
 
 def detect_game_tag(default_tag: str, title: str, body: str) -> str:
@@ -428,8 +397,6 @@ def process_entry(
     ok, photos_sent, used_image_urls = publish_news(default_tag, title, body, image_urls, link)
 
     if ok:
-        save_last_post_timestamp(time.time())
-
         seen_list.extend([link, title])
         seen_set.update([link, title])
         save_seen(seen_list)
@@ -450,14 +417,6 @@ def run_once() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("Не задан BOT_TOKEN в переменных окружения.")
 
-    can_post, remaining_sec = can_publish_now()
-    if not can_post:
-        print(
-            f"Пропуск отправки: с прошлого поста прошло меньше "
-            f"{MIN_POST_INTERVAL_MINUTES} мин (осталось ~{remaining_sec} сек)."
-        )
-        return
-
     seen_list = load_seen()
     seen_set = set(seen_list)
     seen_images_list = load_seen_images()
@@ -467,15 +426,10 @@ def run_once() -> None:
     total_published = 0
 
     for default_tag, rss_urls in RSS_FEEDS.items():
-        if total_published >= MAX_POSTS_PER_RUN:
-            break
-
         urls = [rss_urls] if isinstance(rss_urls, str) else rss_urls
         published_in_tag = 0
 
         for rss_url in urls:
-            if total_published >= MAX_POSTS_PER_RUN:
-                break
             try:
                 resp = requests.get(rss_url, headers=HEADERS, timeout=15)
                 resp.raise_for_status()
@@ -483,8 +437,6 @@ def run_once() -> None:
                 print(f"[{default_tag} | {rss_url}]: записей={len(feed.entries)}")
 
                 for entry in reversed(feed.entries):
-                    if total_published >= MAX_POSTS_PER_RUN:
-                        break
                     if process_entry(
                         default_tag,
                         entry,
@@ -495,6 +447,7 @@ def run_once() -> None:
                     ):
                         published_in_tag += 1
                         total_published += 1
+                        time.sleep(POST_DELAY_SECONDS)
             except Exception as err:
                 print(f"Ошибка при обработке ленты {rss_url}: {err}")
 
@@ -503,7 +456,7 @@ def run_once() -> None:
     print(f"Проверка завершена. Опубликовано постов: {total_published}.")
 
 
-def run_loop(interval_minutes: int = MIN_POST_INTERVAL_MINUTES) -> None:
+def run_loop(interval_minutes: int = CHECK_INTERVAL_MINUTES) -> None:
     interval_seconds = max(60, interval_minutes * 60)
     while True:
         try:
@@ -518,7 +471,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--loop",
         action="store_true",
-        help="Запускать проверку в бесконечном цикле с интервалом MIN_POST_INTERVAL_MINUTES",
+        help="Запускать проверку в бесконечном цикле с интервалом CHECK_INTERVAL_MINUTES",
     )
     args = parser.parse_args()
 
