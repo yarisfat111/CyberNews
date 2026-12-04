@@ -9,7 +9,7 @@ import feedparser
 import requests
 
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9039349422:AAH4WnXDfyau0XJepXjsVXSaT3kR9Hu2YEQ").strip()
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@cyberrr_news")
 
 RSS_FEEDS = {
