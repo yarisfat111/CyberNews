@@ -31,12 +31,14 @@ RSS_FEEDS = {
 }
 
 SEEN_FILE = "seen_news.json"
+SEEN_IMAGES_FILE = "seen_images.json"
 TEMP_DIR = "temp_images"
 MAX_POSTS_PER_FEED = 10
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
-MAX_SEEN_ITEMS = 1500  # чтобы файл истории не разрастался бесконечно
+MAX_SEEN_ITEMS = 1500        # чтобы файл истории новостей не разрастался бесконечно
+MAX_SEEN_IMAGES = 3000       # чтобы файл истории картинок не разрастался бесконечно
 
 HEADERS = {
     "User-Agent": (
@@ -60,6 +62,12 @@ JUNK_PHRASES = (
     "используем cookie",
     "политика конфиденциальности",
 )
+
+BAD_IMAGE_WORDS = (
+    "icon", "logo", "avatar", "svg", "sprite", "pixel",
+    "button", "banner", "ads", "spinner", "emoji", "consent",
+    "meme", "simpson", "reaction"
+)
 # =============================================
 
 
@@ -80,6 +88,23 @@ def save_seen(seen_list: list[str]) -> None:
         json.dump(trimmed, file, ensure_ascii=False, indent=2)
 
 
+def load_seen_images() -> list[str]:
+    if not os.path.exists(SEEN_IMAGES_FILE):
+        return []
+    try:
+        with open(SEEN_IMAGES_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_seen_images(seen_images_list: list[str]) -> None:
+    trimmed = seen_images_list[-MAX_SEEN_IMAGES:]
+    with open(SEEN_IMAGES_FILE, "w", encoding="utf-8") as file:
+        json.dump(trimmed, file, ensure_ascii=False, indent=2)
+
+
 def detect_game_tag(default_tag: str, title: str, body: str) -> str:
     combined = f"{title} {body}".lower()
     if "fortnite" in combined or "фортнайт" in combined:
@@ -96,7 +121,7 @@ def is_junk_text(text: str) -> bool:
     return any(phrase in lower for phrase in JUNK_PHRASES)
 
 
-def extract_article_content(url: str) -> tuple[str, list[str]]:
+def extract_article_content(url: str, seen_images_set: set[str]) -> tuple[str, list[str]]:
     body_text = ""
     images: list[str] = []
 
@@ -124,10 +149,6 @@ def extract_article_content(url: str) -> tuple[str, list[str]]:
             if len(body_text) == MAX_BODY_CHARS:
                 body_text += "..."
 
-        bad_words = (
-            "icon", "logo", "avatar", "svg", "sprite", "pixel",
-            "button", "banner", "ads", "spinner", "emoji", "consent"
-        )
         for img in container.find_all("img"):
             src = (
                 img.get("src")
@@ -141,7 +162,9 @@ def extract_article_content(url: str) -> tuple[str, list[str]]:
             full_img_url = urljoin(final_url, src.strip())
             lower_url = full_img_url.lower()
 
-            if any(word in lower_url for word in bad_words):
+            if full_img_url in seen_images_set:
+                continue
+            if any(word in lower_url for word in BAD_IMAGE_WORDS):
                 continue
 
             width = img.get("width")
@@ -162,9 +185,9 @@ def extract_article_content(url: str) -> tuple[str, list[str]]:
     return body_text, images
 
 
-def download_images(image_urls: list[str]) -> list[str]:
+def download_images(image_urls: list[str]) -> list[tuple[str, str]]:
     os.makedirs(TEMP_DIR, exist_ok=True)
-    saved_paths: list[str] = []
+    saved_items: list[tuple[str, str]] = []
 
     for idx, img_url in enumerate(image_urls):
         try:
@@ -186,11 +209,11 @@ def download_images(image_urls: list[str]) -> list[str]:
             file_path = os.path.join(TEMP_DIR, f"img_{int(time.time())}_{idx}{ext}")
             with open(file_path, "wb") as f:
                 f.write(resp.content)
-            saved_paths.append(file_path)
+            saved_items.append((file_path, img_url))
         except Exception:
             continue
 
-    return saved_paths
+    return saved_items
 
 
 def cleanup_files(file_paths: list[str]) -> None:
@@ -287,24 +310,28 @@ def send_media_album_one_message(file_paths: list[str], tag: str, title: str, bo
                 pass
 
 
-def publish_news(default_tag: str, title: str, body: str, image_urls: list[str], link: str) -> tuple[bool, int]:
+def publish_news(
+    default_tag: str, title: str, body: str, image_urls: list[str], link: str
+) -> tuple[bool, int, list[str]]:
     tag = detect_game_tag(default_tag, title, body)
-    downloaded_paths = download_images(image_urls) if image_urls else []
+    downloaded_items = download_images(image_urls) if image_urls else []
+    downloaded_paths = [p for p, _ in downloaded_items]
 
     try:
-        if len(downloaded_paths) >= 2:
+        if len(downloaded_items) >= 2:
             if send_media_album_one_message(downloaded_paths, tag, title, body, link):
-                return True, len(downloaded_paths)
-            if send_single_photo_one_message(downloaded_paths[0], tag, title, body, link):
-                return True, 1
-            return send_text_message(build_post_text(tag, title, body, link)), 0
+                used_urls = [u for _, u in downloaded_items]
+                return True, len(downloaded_items), used_urls
+            if send_single_photo_one_message(downloaded_items[0][0], tag, title, body, link):
+                return True, 1, [downloaded_items[0][1]]
+            return send_text_message(build_post_text(tag, title, body, link)), 0, []
 
-        if len(downloaded_paths) == 1:
-            if send_single_photo_one_message(downloaded_paths[0], tag, title, body, link):
-                return True, 1
-            return send_text_message(build_post_text(tag, title, body, link)), 0
+        if len(downloaded_items) == 1:
+            if send_single_photo_one_message(downloaded_items[0][0], tag, title, body, link):
+                return True, 1, [downloaded_items[0][1]]
+            return send_text_message(build_post_text(tag, title, body, link)), 0, []
 
-        return send_text_message(build_post_text(tag, title, body, link)), 0
+        return send_text_message(build_post_text(tag, title, body, link)), 0, []
     finally:
         cleanup_files(downloaded_paths)
 
@@ -320,7 +347,14 @@ def is_recent_entry(entry: dict, max_age_hours: int = MAX_AGE_HOURS) -> bool:
     return age_hours <= max_age_hours
 
 
-def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set: set[str]) -> bool:
+def process_entry(
+    default_tag: str,
+    entry: dict,
+    seen_list: list[str],
+    seen_set: set[str],
+    seen_images_list: list[str],
+    seen_images_set: set[str],
+) -> bool:
     link = entry.get("link", "").strip()
     title = entry.get("title", "").strip()
 
@@ -331,13 +365,21 @@ def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set:
     if not is_recent_entry(entry):
         return False
 
-    body, image_urls = extract_article_content(link)
-    ok, photos_sent = publish_news(default_tag, title, body, image_urls, link)
+    body, image_urls = extract_article_content(link, seen_images_set)
+    ok, photos_sent, used_image_urls = publish_news(default_tag, title, body, image_urls, link)
 
     if ok:
         seen_list.extend([link, title])
         seen_set.update([link, title])
         save_seen(seen_list)
+
+        if used_image_urls:
+            new_imgs = [u for u in used_image_urls if u not in seen_images_set]
+            if new_imgs:
+                seen_images_list.extend(new_imgs)
+                seen_images_set.update(new_imgs)
+                save_seen_images(seen_images_list)
+
         print(f"Опубликовано: {title} (фото: {photos_sent}, символов: {len(body)})")
         time.sleep(3)
         return True
@@ -350,6 +392,8 @@ def run_once() -> None:
 
     seen_list = load_seen()
     seen_set = set(seen_list)
+    seen_images_list = load_seen_images()
+    seen_images_set = set(seen_images_list)
     print("Запуск проверки новостей CyberNews...")
 
     for default_tag, rss_urls in RSS_FEEDS.items():
@@ -368,7 +412,14 @@ def run_once() -> None:
                 for entry in reversed(feed.entries):
                     if published_in_tag >= MAX_POSTS_PER_FEED:
                         break
-                    if process_entry(default_tag, entry, seen_list, seen_set):
+                    if process_entry(
+                        default_tag,
+                        entry,
+                        seen_list,
+                        seen_set,
+                        seen_images_list,
+                        seen_images_set,
+                    ):
                         published_in_tag += 1
             except Exception as err:
                 print(f"Ошибка при обработке ленты {rss_url}: {err}")
