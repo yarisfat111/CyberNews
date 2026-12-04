@@ -16,7 +16,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@cyberrr_news").strip()
 
 RSS_FEEDS = {
-    "#Игры и прочее": [
+    "#Гик": [
         "https://rss.stopgame.ru/rss_news.xml",
         "https://dtf.ru/rss/all",
     ],
