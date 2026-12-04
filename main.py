@@ -39,7 +39,8 @@ SEEN_IMAGES_FILE = "seen_images.json"
 TEMP_DIR = "temp_images"
 
 CHECK_INTERVAL_MINUTES = 5
-POST_DELAY_SECONDS = 10
+POST_DELAY_SECONDS = 5
+MAX_POSTS_PER_RUN = 5
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
@@ -114,7 +115,7 @@ def save_seen_images(seen_images_list: list[str]) -> None:
 
 def fetch_rss_feed(rss_url: str):
     try:
-        resp = requests.get(rss_url, headers=HEADERS, timeout=15)
+        resp = requests.get(rss_url, headers=HEADERS, timeout=8)
         resp.raise_for_status()
         return feedparser.parse(resp.text)
     except Exception as req_err:
@@ -162,7 +163,7 @@ def extract_article_content(url: str, seen_images_set: set[str]) -> tuple[str, l
     images: list[str] = []
 
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=15, allow_redirects=True)
+        resp = requests.get(url, headers=HEADERS, timeout=8, allow_redirects=True)
         resp.raise_for_status()
         final_url = resp.url
 
@@ -233,7 +234,7 @@ def download_images(image_urls: list[str]) -> list[tuple[str, str]]:
 
     for idx, img_url in enumerate(image_urls):
         try:
-            resp = requests.get(img_url, headers=HEADERS, timeout=15)
+            resp = requests.get(img_url, headers=HEADERS, timeout=8)
             resp.raise_for_status()
             content_type = resp.headers.get("Content-Type", "").lower()
 
@@ -300,7 +301,7 @@ def send_text_message(text: str) -> bool:
         "parse_mode": "HTML",
         "disable_web_page_preview": False,
     }
-    resp = requests.post(url, json=payload, timeout=20)
+    resp = requests.post(url, json=payload, timeout=15)
     if not resp.ok:
         print("   Ошибка sendMessage:", resp.text)
         return False
@@ -312,7 +313,7 @@ def send_single_photo_one_message(file_path: str, tag: str, title: str, body: st
     caption = build_post_text(tag, title, body, link, max_total_len=1024)
     with open(file_path, "rb") as photo_file:
         data = {"chat_id": CHANNEL_ID, "caption": caption, "parse_mode": "HTML"}
-        resp = requests.post(url, data=data, files={"photo": photo_file}, timeout=30)
+        resp = requests.post(url, data=data, files={"photo": photo_file}, timeout=25)
         if not resp.ok:
             print("   Ошибка sendPhoto:", resp.text)
             return False
@@ -339,7 +340,7 @@ def send_media_album_one_message(file_paths: list[str], tag: str, title: str, bo
             url,
             data={"chat_id": CHANNEL_ID, "media": json.dumps(media, ensure_ascii=False)},
             files=files,
-            timeout=40,
+            timeout=35,
         )
         if not resp.ok:
             print("   Ошибка sendMediaGroup:", resp.text)
@@ -446,12 +447,19 @@ def run_once() -> None:
     print("Запуск проверки новостей CyberNews...")
 
     total_published = 0
+    reached_limit = False
 
     for default_tag, rss_urls in RSS_FEEDS.items():
+        if reached_limit:
+            break
+
         urls = [rss_urls] if isinstance(rss_urls, str) else rss_urls
         published_in_tag = 0
 
         for rss_url in urls:
+            if reached_limit:
+                break
+
             try:
                 feed = fetch_rss_feed(rss_url)
                 print(f"[{default_tag} | {rss_url}]: записей={len(feed.entries)}")
@@ -467,13 +475,19 @@ def run_once() -> None:
                     ):
                         published_in_tag += 1
                         total_published += 1
+                        if total_published >= MAX_POSTS_PER_RUN:
+                            reached_limit = True
+                            break
                         time.sleep(POST_DELAY_SECONDS)
             except Exception as err:
                 print(f"Ошибка при обработке ленты {rss_url}: {err}")
 
         print(f"[{default_tag}]: новых постов = {published_in_tag}")
 
-    print(f"Проверка завершена. Опубликовано постов: {total_published}.")
+    print(
+        f"Проверка завершена. Опубликовано постов: {total_published}"
+        f"{' (достигнут лимит за запуск, продолжим на следующем)' if reached_limit else ''}."
+    )
 
 
 def run_loop(interval_minutes: int = CHECK_INTERVAL_MINUTES) -> None:
