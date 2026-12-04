@@ -15,24 +15,19 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@cyberrr_news").strip()
 
 RSS_FEEDS = {
-    "#Игры": "https://rss.stopgame.ru/rss_news.xml",
-    "#Киберспорт": "https://www.goha.ru/rss/:Киберспорт",
-    "#Dota2": "https://dota2.ru/news/rss/",
-}
-
-FILTERED_FEEDS = {
-    "#Fortnite": {
-        "urls": [
-            "https://rss.stopgame.ru/rss_news.xml",
-            "https://www.goha.ru/rss/:Киберспорт",
-        ],
-    },
-    "#CS2": {
-        "urls": [
-            "https://rss.stopgame.ru/rss_news.xml",
-            "https://www.goha.ru/rss/:Киберспорт",
-        ],
-    },
+    "#Игры": [
+        "https://rss.stopgame.ru/rss_news.xml",
+        "https://dtf.ru/rss/all",
+    ],
+    "#Киберспорт": [
+        "https://www.goha.ru/rss/:Киберспорт",
+    ],
+    "#Dota2": [
+        "https://dota2.ru/news/rss/",
+    ],
+    "#CS2": [
+        "https://www.hltv.org/rss/news",
+    ],
 }
 
 SEEN_FILE = "seen_news.json"
@@ -357,42 +352,28 @@ def run_once() -> None:
     seen_set = set(seen_list)
     print("Запуск проверки новостей CyberNews...")
 
-    for default_tag, rss_url in RSS_FEEDS.items():
-        try:
-            resp = requests.get(rss_url, headers=HEADERS, timeout=15)
-            resp.raise_for_status()
-            feed = feedparser.parse(resp.text)
-            print(f"[{default_tag}]: записей={len(feed.entries)}")
+    for default_tag, rss_urls in RSS_FEEDS.items():
+        urls = [rss_urls] if isinstance(rss_urls, str) else rss_urls
+        published_in_tag = 0
 
-            published_count = 0
-            for entry in reversed(feed.entries):
-                if published_count >= MAX_POSTS_PER_FEED:
-                    break
-                if process_entry(default_tag, entry, seen_list, seen_set):
-                    published_count += 1
-        except Exception as err:
-            print(f"Ошибка при обработке ленты {rss_url}: {err}")
-
-    for tag, cfg in FILTERED_FEEDS.items():
-        published_count = 0
-
-        for rss_url in cfg["urls"]:
-            if published_count >= MAX_POSTS_PER_FEED:
+        for rss_url in urls:
+            if published_in_tag >= MAX_POSTS_PER_FEED:
                 break
             try:
                 resp = requests.get(rss_url, headers=HEADERS, timeout=15)
                 resp.raise_for_status()
                 feed = feedparser.parse(resp.text)
+                print(f"[{default_tag} | {rss_url}]: записей={len(feed.entries)}")
 
                 for entry in reversed(feed.entries):
-                    if published_count >= MAX_POSTS_PER_FEED:
+                    if published_in_tag >= MAX_POSTS_PER_FEED:
                         break
-                    if process_entry(tag, entry, seen_list, seen_set):
-                        published_count += 1
+                    if process_entry(default_tag, entry, seen_list, seen_set):
+                        published_in_tag += 1
             except Exception as err:
-                print(f"Ошибка при обработке ленты {tag} ({rss_url}): {err}")
+                print(f"Ошибка при обработке ленты {rss_url}: {err}")
 
-        print(f"[{tag}]: новых постов = {published_count}")
+        print(f"[{default_tag}]: новых постов = {published_in_tag}")
 
     print("Проверка завершена.")
 
