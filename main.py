@@ -26,8 +26,9 @@ RSS_FEEDS = {
     "#Dota2": [
         "https://dota2.ru/news/rss/",
     ],
+    # HLTV с GitHub Actions часто отдаёт 403, поэтому оставляем резервный источник по CS2:
     "#CS2": [
-        "https://www.hltv.org/rss/news",
+        "https://www.cybersport.ru/rss/materials",
     ],
 }
 
@@ -38,7 +39,7 @@ TEMP_DIR = "temp_images"
 
 MIN_POST_INTERVAL_MINUTES = 5
 MIN_POST_INTERVAL_SECONDS = MIN_POST_INTERVAL_MINUTES * 60
-POST_DELAY_SECONDS = 15      # плавная пауза между каждым постом внутри прохода
+MAX_POSTS_PER_RUN = 1        # строго 1 пост за один запуск, чтобы не было шквала
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
@@ -466,10 +467,15 @@ def run_once() -> None:
     total_published = 0
 
     for default_tag, rss_urls in RSS_FEEDS.items():
+        if total_published >= MAX_POSTS_PER_RUN:
+            break
+
         urls = [rss_urls] if isinstance(rss_urls, str) else rss_urls
         published_in_tag = 0
 
         for rss_url in urls:
+            if total_published >= MAX_POSTS_PER_RUN:
+                break
             try:
                 resp = requests.get(rss_url, headers=HEADERS, timeout=15)
                 resp.raise_for_status()
@@ -477,6 +483,8 @@ def run_once() -> None:
                 print(f"[{default_tag} | {rss_url}]: записей={len(feed.entries)}")
 
                 for entry in reversed(feed.entries):
+                    if total_published >= MAX_POSTS_PER_RUN:
+                        break
                     if process_entry(
                         default_tag,
                         entry,
@@ -487,7 +495,6 @@ def run_once() -> None:
                     ):
                         published_in_tag += 1
                         total_published += 1
-                        time.sleep(POST_DELAY_SECONDS)
             except Exception as err:
                 print(f"Ошибка при обработке ленты {rss_url}: {err}")
 
