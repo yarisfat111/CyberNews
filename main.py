@@ -23,7 +23,7 @@ RSS_FEEDS = {
     "#Киберспорт": [
         "https://www.goha.ru/rss/:Киберспорт",
     ],
-    "#КиберНовости": [
+    "Медиа": [
         "https://www.cybersport.ru/rss/materials",
     ],
     "#Dota2": [
