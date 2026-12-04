@@ -2,7 +2,7 @@ name: CyberNews Auto Poster
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
       - name: Install dependencies
         run: pip install -r requirements.txt
@@ -30,9 +30,9 @@ jobs:
           CHANNEL_ID: "@cyberrr_news"
         run: python main.py
 
-      - name: Commit updated seen_news.json
+      - name: Commit updated state files
         run: |
           git config user.name "CyberNews Bot"
           git config user.email "bot@users.noreply.github.com"
-          git add seen_news.json
-          git diff --staged --quiet || (git commit -m "Update seen_news.json" && git push)
+          git add seen_news.json seen_images.json || true
+          git diff --staged --quiet || (git commit -m "Update state files" && git push)
