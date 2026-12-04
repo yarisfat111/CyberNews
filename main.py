@@ -40,7 +40,6 @@ TEMP_DIR = "temp_images"
 
 CHECK_INTERVAL_MINUTES = 5
 POST_DELAY_SECONDS = 5
-MAX_POSTS_PER_RUN = 5
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
@@ -447,19 +446,12 @@ def run_once() -> None:
     print("Запуск проверки новостей CyberNews...")
 
     total_published = 0
-    reached_limit = False
 
     for default_tag, rss_urls in RSS_FEEDS.items():
-        if reached_limit:
-            break
-
         urls = [rss_urls] if isinstance(rss_urls, str) else rss_urls
         published_in_tag = 0
 
         for rss_url in urls:
-            if reached_limit:
-                break
-
             try:
                 feed = fetch_rss_feed(rss_url)
                 print(f"[{default_tag} | {rss_url}]: записей={len(feed.entries)}")
@@ -475,19 +467,13 @@ def run_once() -> None:
                     ):
                         published_in_tag += 1
                         total_published += 1
-                        if total_published >= MAX_POSTS_PER_RUN:
-                            reached_limit = True
-                            break
                         time.sleep(POST_DELAY_SECONDS)
             except Exception as err:
                 print(f"Ошибка при обработке ленты {rss_url}: {err}")
 
         print(f"[{default_tag}]: новых постов = {published_in_tag}")
 
-    print(
-        f"Проверка завершена. Опубликовано постов: {total_published}"
-        f"{' (достигнут лимит за запуск, продолжим на следующем)' if reached_limit else ''}."
-    )
+    print(f"Проверка завершена. Опубликовано постов: {total_published}.")
 
 
 def run_loop(interval_minutes: int = CHECK_INTERVAL_MINUTES) -> None:
