@@ -23,12 +23,14 @@ RSS_FEEDS = {
     "#Киберспорт": [
         "https://www.goha.ru/rss/:Киберспорт",
     ],
+    "#КиберНовости": [
+        "https://www.cybersport.ru/rss/materials",
+    ],
     "#Dota2": [
         "https://dota2.ru/news/rss/",
     ],
-    # HLTV с GitHub Actions часто отдаёт 403, поэтому оставляем резервный источник по CS2:
     "#CS2": [
-        "https://www.cybersport.ru/rss/materials",
+        "https://www.hltv.org/rss/news",
     ],
 }
 
@@ -36,8 +38,8 @@ SEEN_FILE = "seen_news.json"
 SEEN_IMAGES_FILE = "seen_images.json"
 TEMP_DIR = "temp_images"
 
-CHECK_INTERVAL_MINUTES = 5   # интервал для режима --loop (для Actions ставь */5 * * * * в .yml)
-POST_DELAY_SECONDS = 10      # плавная пауза между постами, если за один раз вышло несколько новостей
+CHECK_INTERVAL_MINUTES = 5
+POST_DELAY_SECONDS = 10
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
@@ -48,10 +50,11 @@ HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
+        "Chrome/126.0.0.0 Safari/537.36"
     ),
-    "Accept": "application/rss+xml, application/xml, text/xml, */*",
-    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
+    "Referer": "https://www.google.com/",
 }
 
 JUNK_PHRASES = (
@@ -107,6 +110,18 @@ def save_seen_images(seen_images_list: list[str]) -> None:
     trimmed = seen_images_list[-MAX_SEEN_IMAGES:]
     with open(SEEN_IMAGES_FILE, "w", encoding="utf-8") as file:
         json.dump(trimmed, file, ensure_ascii=False, indent=2)
+
+
+def fetch_rss_feed(rss_url: str):
+    try:
+        resp = requests.get(rss_url, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+        return feedparser.parse(resp.text)
+    except Exception as req_err:
+        feed = feedparser.parse(rss_url, agent=HEADERS["User-Agent"])
+        if getattr(feed, "entries", None):
+            return feed
+        raise req_err
 
 
 def detect_game_tag(default_tag: str, title: str, body: str) -> str:
@@ -394,6 +409,13 @@ def process_entry(
         return False
 
     body, image_urls = extract_article_content(link, seen_images_set)
+
+    if not body:
+        raw_summary = entry.get("summary", "") or entry.get("description", "")
+        if raw_summary:
+            clean_summary = BeautifulSoup(raw_summary, "html.parser").get_text(" ", strip=True)
+            body = smart_trim_text(clean_summary, MAX_BODY_CHARS)
+
     ok, photos_sent, used_image_urls = publish_news(default_tag, title, body, image_urls, link)
 
     if ok:
@@ -431,9 +453,7 @@ def run_once() -> None:
 
         for rss_url in urls:
             try:
-                resp = requests.get(rss_url, headers=HEADERS, timeout=15)
-                resp.raise_for_status()
-                feed = feedparser.parse(resp.text)
+                feed = fetch_rss_feed(rss_url)
                 print(f"[{default_tag} | {rss_url}]: записей={len(feed.entries)}")
 
                 for entry in reversed(feed.entries):
