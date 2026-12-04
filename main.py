@@ -1,3 +1,4 @@
+import argparse
 import calendar
 from datetime import datetime, timezone
 import html
@@ -33,12 +34,15 @@ RSS_FEEDS = {
 SEEN_FILE = "seen_news.json"
 SEEN_IMAGES_FILE = "seen_images.json"
 TEMP_DIR = "temp_images"
-MAX_POSTS_PER_FEED = 10
+
+CHECK_INTERVAL_MINUTES = 5   # интервал для режима --loop (для cron в Actions ставь */5 * * * * в .yml)
+MAX_POSTS_PER_FEED = 2       # максимум новых постов на категорию за один проход
+POST_DELAY_SECONDS = 12      # пауза между отправкой постов в канал
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
 MAX_AGE_HOURS = 48
-MAX_SEEN_ITEMS = 1500        # чтобы файл истории новостей не разрастался бесконечно
-MAX_SEEN_IMAGES = 3000       # чтобы файл истории картинок не разрастался бесконечно
+MAX_SEEN_ITEMS = 1500
+MAX_SEEN_IMAGES = 3000
 
 HEADERS = {
     "User-Agent": (
@@ -121,6 +125,23 @@ def is_junk_text(text: str) -> bool:
     return any(phrase in lower for phrase in JUNK_PHRASES)
 
 
+def smart_trim_text(text: str, max_len: int) -> str:
+    text = " ".join(text.split()).strip()
+    if len(text) <= max_len:
+        return text
+
+    cut = text[:max_len].rstrip()
+    last_sentence_end = max(cut.rfind("."), cut.rfind("!"), cut.rfind("?"))
+    if last_sentence_end >= int(max_len * 0.5):
+        return cut[: last_sentence_end + 1].strip()
+
+    last_space = cut.rfind(" ")
+    if last_space > 0:
+        cut = cut[:last_space].rstrip(" ,;:-")
+
+    return cut
+
+
 def extract_article_content(url: str, seen_images_set: set[str]) -> tuple[str, list[str]]:
     body_text = ""
     images: list[str] = []
@@ -133,21 +154,27 @@ def extract_article_content(url: str, seen_images_set: set[str]) -> tuple[str, l
         soup = BeautifulSoup(resp.text, "html.parser")
         container = soup.find("article") or soup
 
-        paragraphs: list[str] = []
+        selected_paragraphs: list[str] = []
         current_len = 0
+
         for p in container.find_all("p"):
             text = " ".join(p.get_text().split())
             if len(text) < 40 or is_junk_text(text):
                 continue
-            paragraphs.append(text)
-            current_len += len(text) + 2
-            if current_len >= MAX_BODY_CHARS:
+
+            sep_len = 2 if selected_paragraphs else 0
+            if current_len + sep_len + len(text) <= MAX_BODY_CHARS:
+                selected_paragraphs.append(text)
+                current_len += sep_len + len(text)
+            else:
+                if not selected_paragraphs:
+                    trimmed_first = smart_trim_text(text, MAX_BODY_CHARS)
+                    if trimmed_first:
+                        selected_paragraphs.append(trimmed_first)
                 break
 
-        if paragraphs:
-            body_text = "\n\n".join(paragraphs)[:MAX_BODY_CHARS].rstrip()
-            if len(body_text) == MAX_BODY_CHARS:
-                body_text += "..."
+        if selected_paragraphs:
+            body_text = "\n\n".join(selected_paragraphs)
 
         for img in container.find_all("img"):
             src = (
@@ -236,16 +263,17 @@ def build_post_text(tag: str, title: str, body: str, link: str, max_total_len: i
     if not body:
         return f"{header}\n\n{footer}"[:max_total_len]
 
-    safe_body = html.escape(body)
     overhead = len(header) + len(footer) + 4
     allowed_body_len = max_total_len - overhead
 
     if allowed_body_len <= 20:
         return f"{header}\n\n{footer}"[:max_total_len]
 
-    if len(safe_body) > allowed_body_len:
-        safe_body = safe_body[: max(0, allowed_body_len - 3)].rstrip() + "..."
+    trimmed_body = smart_trim_text(body, allowed_body_len)
+    if not trimmed_body:
+        return f"{header}\n\n{footer}"[:max_total_len]
 
+    safe_body = html.escape(trimmed_body)
     return f"{header}\n\n{safe_body}\n\n{footer}"
 
 
@@ -381,7 +409,7 @@ def process_entry(
                 save_seen_images(seen_images_list)
 
         print(f"Опубликовано: {title} (фото: {photos_sent}, символов: {len(body)})")
-        time.sleep(3)
+        time.sleep(POST_DELAY_SECONDS)
         return True
     return False
 
@@ -429,5 +457,26 @@ def run_once() -> None:
     print("Проверка завершена.")
 
 
+def run_loop(interval_minutes: int = CHECK_INTERVAL_MINUTES) -> None:
+    interval_seconds = max(60, interval_minutes * 60)
+    while True:
+        try:
+            run_once()
+        except Exception as err:
+            print(f"Ошибка во время цикла проверки: {err}")
+        time.sleep(interval_seconds)
+
+
 if __name__ == "__main__":
-    run_once()
+    parser = argparse.ArgumentParser(description="CyberNews Telegram bot")
+    parser.add_argument(
+        "--loop",
+        action="store_true",
+        help="Запускать проверку в бесконечном цикле с интервалом CHECK_INTERVAL_MINUTES",
+    )
+    args = parser.parse_args()
+
+    if args.loop:
+        run_loop()
+    else:
+        run_once()
