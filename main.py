@@ -1,4 +1,6 @@
 import html
+import calendar
+from datetime import datetime, timezone
 import json
 import os
 import time
@@ -40,6 +42,7 @@ TEMP_DIR = "temp_images"
 MAX_POSTS_PER_FEED = 3
 MAX_BODY_CHARS = 650
 MAX_IMAGES = 4
+MAX_AGE_HOURS = 48
 MAX_SEEN_ITEMS = 1500  # чтобы файл истории не разрастался бесконечно
 
 HEADERS = {
@@ -312,6 +315,15 @@ def publish_news(default_tag: str, title: str, body: str, image_urls: list[str],
     finally:
         cleanup_files(downloaded_paths)
 
+def is_recent_entry(entry: dict, max_age_hours: int = MAX_AGE_HOURS) -> bool:
+    parsed_time = entry.get("published_parsed") or entry.get("updated_parsed")
+    if not parsed_time:
+        return False
+
+    entry_ts = calendar.timegm(parsed_time)
+    now_ts = datetime.now(timezone.utc).timestamp()
+    age_hours = (now_ts - entry_ts) / 3600
+    return age_hours <= max_age_hours
 
 def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set: set[str]) -> bool:
     link = entry.get("link", "").strip()
@@ -321,7 +333,8 @@ def process_entry(default_tag: str, entry: dict, seen_list: list[str], seen_set:
         return False
     if link in seen_set or title in seen_set:
         return False
-
+    if not is_recent_entry(entry):
+        return False
     body, image_urls = extract_article_content(link)
     ok, photos_sent = publish_news(default_tag, title, body, image_urls, link)
 
